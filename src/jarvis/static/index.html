@@ -228,9 +228,16 @@
       const u = new SpeechSynthesisUtterance(text);
       u.lang = lang || 'en-IE';
       const voices = window.speechSynthesis.getVoices();
+      const maleHints = u.lang.startsWith('te')
+        ? ['mohan', 'male']
+        : ['ryan', 'george', 'daniel', 'david', 'connor', 'guy', 'mark', 'male'];
+      const preferredMale = voices.find(v =>
+        v.lang.toLowerCase().startsWith(u.lang.slice(0,2).toLowerCase()) &&
+        maleHints.some(h => v.name.toLowerCase().includes(h))
+      );
       const exact = voices.find(v => v.lang.toLowerCase() === u.lang.toLowerCase());
       const prefix = voices.find(v => v.lang.toLowerCase().startsWith(u.lang.slice(0,2).toLowerCase()));
-      if (exact || prefix) u.voice = exact || prefix;
+      if (preferredMale || exact || prefix) u.voice = preferredMale || exact || prefix;
       u.onstart = () => setState('speaking', 'SPEAKING...');
       u.onend = () => setState(listening ? 'listening' : 'idle', listening ? 'LISTENING HANDS-FREE...' : 'STANDBY');
       window.speechSynthesis.speak(u);

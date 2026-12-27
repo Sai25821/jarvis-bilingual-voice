@@ -1,4 +1,4 @@
-"""Central Jarvis orchestrator combining wake words, bilingual routing, safety gate, memory & OS control."""
+"""Central Jarvis orchestrator combining wake words, smart direct commands, safety gate, memory & OS control."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from jarvis.brain import ask_optional_llm, safe_eval_math
-from jarvis.intent_router import parse_intent
+from jarvis.intent_router import is_actionable_command, parse_intent
 from jarvis.language import detect_language, extract_after_wake_word, is_affirmative, is_negative
 from jarvis.memory import JarvisMemory
 from jarvis.safety import SafetyGate
@@ -29,15 +29,26 @@ class JarvisEngine:
     def _pick(lang: str, en: str, te: str) -> str:
         return te if lang in {"te", "tenglish"} else en
 
-    def handle_text(self, raw_text: str, *, require_wake_word: bool = False) -> dict[str, Any]:
-        """Process a spoken/typed utterance and return a bilingual response payload."""
+    def handle_text(
+        self,
+        raw_text: str,
+        *,
+        require_wake_word: bool = False,
+        allow_direct_commands: bool = True,
+    ) -> dict[str, Any]:
+        """Process a spoken/typed utterance and return a bilingual response payload.
+
+        When require_wake_word=True and allow_direct_commands=True, clear commands like
+        'open Microsoft Word' or 'go to browser open YouTube and search...' still execute
+        immediately even if Google STT missed 'Hey Jarvis'!
+        """
         text = raw_text.strip()
         if not text:
             return {"status": "ignored", "reply": "", "lang": "en", "intent": "empty"}
 
         lang = detect_language(text)
 
-        # 1. Check active safety confirmation BEFORE requiring wake word again
+        # 1. Active safety confirmation gate takes top priority
         pending = self.safety.active_pending()
         if pending is not None:
             if is_affirmative(text):
@@ -49,18 +60,22 @@ class JarvisEngine:
                 self.memory.log_turn(text, reply, "confirm_cancel", lang)
                 return {"status": "ok", "intent": "confirm_cancel", "lang": lang, "reply": reply, "tts_lang": "te-IN" if lang != "en" else "en-IE"}
 
-        # 2. Wake-word check (for continuous always-on listening)
+        # 2. Wake-word check (smart hybrid: let clear commands through if STT dropped wake word!)
         woke, cmd_text = extract_after_wake_word(text, require_wake=require_wake_word)
         if not woke:
-            return {"status": "sleeping", "intent": "no_wake_word", "lang": lang, "reply": ""}
-        if not cmd_text:
+            if allow_direct_commands and (self.memory.find_macro(text) or is_actionable_command(text)):
+                cmd_text = text
+            else:
+                return {"status": "sleeping", "intent": "no_wake_word", "lang": lang, "reply": ""}
+        elif not cmd_text:
             reply = self._pick(lang, "Yes Sai, I'm listening.", "చెప్పండి సాయి, నేను వింటున్నాను.")
             return {"status": "awake", "intent": "wake_ack", "lang": lang, "reply": reply, "tts_lang": "te-IN" if lang != "en" else "en-IE"}
 
-        # Refresh language on command body if wake word was English but command was Telugu/Tenglish
-        lang = detect_language(cmd_text) if detect_language(cmd_text) != "en" else lang
+        cmd_lang = detect_language(cmd_text)
+        if cmd_lang != "en":
+            lang = cmd_lang
 
-        # 3. Custom user voice macro check
+        # 3. Custom voice shortcut lookup
         macro_target = self.memory.find_macro(cmd_text)
         if macro_target:
             cmd_text = macro_target
@@ -93,7 +108,7 @@ class JarvisEngine:
                 "tts_lang": "te-IN" if lang != "en" else "en-IE",
             }
 
-        # 6. Execute safe command
+        # 6. Execute command
         result = self._execute_intent(parsed.intent, parsed.params, lang, cmd_text)
         self.memory.log_turn(text, result["reply"], result["intent"], lang)
         return result
@@ -121,7 +136,7 @@ class JarvisEngine:
         payload: dict[str, Any] = {}
 
         if intent == "greeting":
-            reply = self._pick(lang, "Hello Sai! All systems are online. How can I help?", "నమస్కారం సాయి! అన్నీ సిద్ధంగా ఉన్నాయి. ఏం చేయమంటారు?")
+            reply = self._pick(lang, "Hello Sai! All systems are online. What should I do?", "నమస్కారం సాయి! అన్నీ సిద్ధంగా ఉన్నాయి. ఏం చేయమంటారు?")
         elif intent == "thanks":
             reply = self._pick(lang, "Always happy to help, Sai.", "ఎప్పుడూ సహాయం చేయడానికి సిద్ధమే, సాయి.")
         elif intent == "get_time":
@@ -133,7 +148,7 @@ class JarvisEngine:
         elif intent == "get_battery":
             v = self.controller.get_system_vitals()
             if v["battery_pct"] is None:
-                reply = self._pick(lang, "I could not detect a battery sensor on this system.", "ఈ సిస్టమ్‌లో బ్యాటరీ సెన్సార్ కనిపించలేదు.")
+                reply = self._pick(lang, "No battery sensor detected.", "బ్యాటరీ సెన్సార్ కనిపించలేదు.")
             else:
                 state_en = "charging" if v["charging"] else "on battery"
                 state_te = "చార్జింగ్ అవుతోంది" if v["charging"] else "బ్యాటరీపై ఉంది"
@@ -147,24 +162,70 @@ class JarvisEngine:
             v = self.controller.get_system_vitals()
             reply = self._pick(
                 lang,
-                f"CPU is {v['cpu_pct']} percent, RAM is {v['ram_pct']} percent ({v['ram_used_gb']} of {v['ram_total_gb']} GB), disk is {v['disk_pct']} percent used.",
+                f"CPU is {v['cpu_pct']} percent, RAM is {v['ram_pct']} percent, disk is {v['disk_pct']} percent used.",
                 f"CPU {v['cpu_pct']} శాతం, RAM {v['ram_pct']} శాతం, డిస్క్ {v['disk_pct']} శాతం వాడుకలో ఉంది.",
             )
             payload["vitals"] = v
         elif intent == "open_app":
             ok, msg = self.controller.open_app(params["app"])
             reply = self._pick(lang, f"Opening {params['app']}." if ok else msg, f"{params['app']} ఓపెన్ చేస్తున్నాను." if ok else msg)
+        elif intent == "close_app":
+            ok, msg = self.controller.close_app(params["app"])
+            reply = self._pick(lang, f"Closed {params['app']}." if ok else msg, f"{params['app']} క్లోజ్ చేశాను." if ok else msg)
         elif intent == "open_site":
-            ok, msg = self.controller.open_site(params["site"])
+            ok, msg = self.controller.open_site(params["site"], preferred_browser=params.get("browser"))
             reply = self._pick(lang, f"Opening {params['site']}." if ok else msg, f"{params['site']} ఓపెన్ చేస్తున్నాను." if ok else msg)
         elif intent == "search_youtube":
             q = params["query"]
-            self.controller.search_youtube(q)
-            reply = self._pick(lang, f"Searching YouTube for {q}.", f"యూట్యూబ్‌లో {q} కోసం వెతుకుతున్నాను.")
+            self.controller.search_youtube(q, preferred_browser=params.get("browser"))
+            reply = self._pick(lang, f"Opening YouTube and searching for {q}.", f"యూట్యూబ్‌లో {q} కోసం వెతుకుతున్నాను.")
         elif intent == "search_google":
             q = params["query"]
-            self.controller.search_google(q)
+            self.controller.search_google(q, preferred_browser=params.get("browser"))
             reply = self._pick(lang, f"Searching Google for {q}.", f"గూగుల్‌లో {q} కోసం వెతుకుతున్నాను.")
+        elif intent == "new_tab":
+            self.controller.new_tab()
+            reply = self._pick(lang, "Opened a new tab.", "కొత్త ట్యాబ్ ఓపెన్ చేశాను.")
+        elif intent == "close_tab":
+            self.controller.close_tab()
+            reply = self._pick(lang, "Closed current tab.", "ట్యాబ్ క్లోజ్ చేశాను.")
+        elif intent == "switch_window":
+            self.controller.switch_window()
+            reply = self._pick(lang, "Switched window.", "విండో మార్చాను.")
+        elif intent == "show_desktop":
+            self.controller.show_desktop()
+            reply = self._pick(lang, "Showing desktop.", "డెస్క్‌టాప్ చూపిస్తున్నాను.")
+        elif intent == "open_start_menu":
+            self.controller.press_start()
+            reply = self._pick(lang, "Opened Windows menu.", "విండోస్ మెనూ ఓపెన్ చేశాను.")
+        elif intent == "scroll_down":
+            self.controller.scroll_down()
+            reply = self._pick(lang, "Scrolling down.", "కిందికి స్క్రోల్ చేశాను.")
+        elif intent == "scroll_up":
+            self.controller.scroll_up()
+            reply = self._pick(lang, "Scrolling up.", "పైకి స్క్రోల్ చేశాను.")
+        elif intent == "press_enter":
+            self.controller.press_enter()
+            reply = self._pick(lang, "Pressed enter.", "ఎంటర్ నొక్కాను.")
+        elif intent == "save":
+            self.controller.save()
+            reply = self._pick(lang, "Saved.", "సేవ్ చేశాను.")
+        elif intent == "copy":
+            self.controller.copy()
+            reply = self._pick(lang, "Copied.", "కాపీ చేశాను.")
+        elif intent == "paste":
+            self.controller.paste()
+            reply = self._pick(lang, "Pasted.", "పేస్ట్ చేశాను.")
+        elif intent == "open_and_type":
+            ok, msg = self.controller.open_and_type(params["app"], params["text"])
+            reply = self._pick(
+                lang,
+                f"Opening {params['app']} and typing {params['text']}." if ok else msg,
+                f"{params['app']} ఓపెన్ చేసి టైప్ చేస్తున్నాను." if ok else msg,
+            )
+        elif intent == "type_text":
+            self.controller.type_text(params["text"])
+            reply = self._pick(lang, f"Typed: {params['text']}", f"టైప్ చేశాను: {params['text']}")
         elif intent == "volume_up":
             self.controller.volume_up()
             reply = self._pick(lang, "Volume increased.", "వాల్యూమ్ పెంచాను.")
@@ -182,7 +243,7 @@ class JarvisEngine:
             reply = self._pick(lang, "Skipped to the next track.", "తర్వాతి పాటకు మార్చాను.")
         elif intent == "take_screenshot":
             ok, path = self.controller.take_screenshot()
-            reply = self._pick(lang, f"Screenshot saved." if ok else f"Screenshot failed: {path}", f"స్క్రీన్‌షాట్ సేవ్ చేశాను." if ok else f"స్క్రీన్‌షాట్ కాలేదు: {path}")
+            reply = self._pick(lang, "Screenshot saved." if ok else f"Screenshot failed: {path}", "స్క్రీన్‌షాట్ సేవ్ చేశాను." if ok else f"స్క్రీన్‌షాట్ కాలేదు: {path}")
             payload["path"] = path
         elif intent == "add_note":
             nid = self.memory.add_note(params["content"], lang=lang)
@@ -190,22 +251,22 @@ class JarvisEngine:
         elif intent == "list_notes":
             notes = self.memory.list_notes(5)
             payload["notes"] = notes
-            if not notes:
-                reply = self._pick(lang, "You have no saved notes yet.", "ఇప్పటివరకు ఎలాంటి నోట్స్ లేవు.")
-            else:
-                joined = "; ".join(n["content"] for n in notes[:3])
-                reply = self._pick(lang, f"Your latest notes: {joined}.", f"మీ తాజా నోట్స్: {joined}.")
+            reply = (
+                self._pick(lang, "You have no saved notes yet.", "ఇప్పటివరకు ఎలాంటి నోట్స్ లేవు.")
+                if not notes
+                else self._pick(lang, f"Your latest notes: {'; '.join(n['content'] for n in notes[:3])}.", f"మీ తాజా నోట్స్: {'; '.join(n['content'] for n in notes[:3])}.")
+            )
         elif intent == "add_reminder":
             rid = self.memory.add_reminder(params["text"])
             reply = self._pick(lang, f"Reminder #{rid} added: {params['text']}.", f"రిమైండర్ #{rid} సేవ్ చేశాను: {params['text']}.")
         elif intent == "list_reminders":
             rems = self.memory.list_reminders()
             payload["reminders"] = rems
-            if not rems:
-                reply = self._pick(lang, "You have no active reminders.", "ప్రస్తుతం ఎలాంటి రిమైండర్లు లేవు.")
-            else:
-                joined = "; ".join(r["text"] for r in rems[:3])
-                reply = self._pick(lang, f"Your reminders: {joined}.", f"మీ రిమైండర్లు: {joined}.")
+            reply = (
+                self._pick(lang, "You have no active reminders.", "ప్రస్తుతం ఎలాంటి రిమైండర్లు లేవు.")
+                if not rems
+                else self._pick(lang, f"Your reminders: {'; '.join(r['text'] for r in rems[:3])}.", f"మీ రిమైండర్లు: {'; '.join(r['text'] for r in rems[:3])}.")
+            )
         elif intent == "set_timer":
             mins = int(params["minutes"])
             payload["timer_seconds"] = mins * 60
@@ -213,8 +274,8 @@ class JarvisEngine:
         elif intent == "help":
             reply = self._pick(
                 lang,
-                "Try saying: open Chrome, battery status, volume up, play Telugu songs on YouTube, take a screenshot, take a note, or lock laptop.",
-                "ఇలా చెప్పండి: క్రోమ్ ఓపెన్ చెయ్, బ్యాటరీ ఎంత ఉంది, వాల్యూమ్ పెంచు, యూట్యూబ్ లో పాటలు పెట్టు, స్క్రీన్‌షాట్, లేదా నోట్ రాసుకో.",
+                "Say: open Microsoft Word, go to browser open YouTube and search Telugu songs, battery status, volume up, take screenshot, scroll down, or lock laptop.",
+                "ఇలా చెప్పండి: క్రోమ్ ఓపెన్ చెయ్, యూట్యూబ్ లో పాటలు పెట్టు, బ్యాటరీ ఎంత ఉంది, వాల్యూమ్ పెంచు, స్క్రీన్‌షాట్, లేదా ల్యాప్‌టాప్ లాక్ చెయ్.",
             )
         else:
             math_ans = safe_eval_math(raw_cmd)
@@ -223,13 +284,10 @@ class JarvisEngine:
                 reply = self._pick(lang, f"The answer is {pretty}.", f"సమాధానం {pretty}.")
             else:
                 llm_reply = ask_optional_llm(raw_cmd, lang=lang)
-                if llm_reply:
-                    reply = llm_reply
-                else:
-                    reply = self._pick(
-                        lang,
-                        "I heard you, Sai. Add an OPENAI_API_KEY or GEMINI_API_KEY for open-ended AI answers, or say 'help' to see hands-free laptop commands.",
-                        "నేను విన్నాను సాయి. సాధారణ ప్రశ్నలకు సమాధానాల కోసం API కీ జోడించండి, లేదా ల్యాప్‌టాప్ కమాండ్ల కోసం 'సహాయం' అని చెప్పండి.",
-                    )
+                reply = llm_reply or self._pick(
+                    lang,
+                    "I heard you, Sai. Say a command like open Microsoft Word, or search YouTube, or add a Gemini or OpenAI key for open-ended chat.",
+                    "నేను విన్నాను సాయి. క్రోమ్ ఓపెన్ చెయ్, లేదా యూట్యూబ్‌లో పాటలు పెట్టు లాంటి కమాండ్ చెప్పండి.",
+                )
 
         return {"status": "ok", "intent": intent, "lang": lang, "reply": reply, "tts_lang": tts_lang, **payload}

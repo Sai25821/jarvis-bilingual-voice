@@ -8,6 +8,7 @@ import webbrowser
 from threading import Timer
 
 from jarvis.engine import JarvisEngine
+from jarvis.overlay import run_floating_overlay
 from jarvis.server import create_app
 from jarvis.voice_daemon import run_desktop_daemon
 from jarvis.windows_actions import WindowsController
@@ -29,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     p_listen = sub.add_parser("listen", help="Start optional headless desktop microphone daemon.")
     p_listen.add_argument("--lang", default="en-IN", help="Speech recognition locale (e.g. en-IN, te-IN, en-IE).")
 
+    p_hud = sub.add_parser("hud", help="Launch floating Iron-Man Arc Reactor desktop overlay + hands-free mic.")
+    p_hud.add_argument("--lang", default="en-IN", help="Speech recognition locale (e.g. en-IN, te-IN, en-IE).")
+
     sub.add_parser("vitals", help="Print live CPU/RAM/Disk/Battery vitals.")
 
     args = parser.parse_args(argv)
@@ -49,6 +53,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "listen":
         return run_desktop_daemon(lang_code=args.lang)
+
+    if args.command == "hud":
+        return run_floating_overlay(lang_code=args.lang)
 
     if args.command == "vitals":
         print(json.dumps(WindowsController().get_system_vitals(), indent=2))

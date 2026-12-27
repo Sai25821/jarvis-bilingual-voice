@@ -88,10 +88,20 @@ class JarvisMemory:
         return [dict(r) for r in rows]
 
     def log_turn(self, user_text: str, reply_text: str, intent: str, lang: str) -> None:
+        import re
+
+        # Local privacy hygiene: redact common secrets/emails/keys before writing SQLite history
+        def _scrub(s: str) -> str:
+            s = re.sub(r"\bsk-[A-Za-z0-9]{16,}\b", "[REDACTED_KEY]", s)
+            s = re.sub(r"\bghp_[A-Za-z0-9]{20,}\b", "[REDACTED_TOKEN]", s)
+            s = re.sub(r"\b\d{3}-\d{2}-\d{4}\b", "[REDACTED_SSN]", s)
+            s = re.sub(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", "[REDACTED_EMAIL]", s)
+            return s
+
         with self._lock:
             self._conn.execute(
                 "INSERT INTO history (user_text, reply_text, intent, lang, created_at) VALUES (?, ?, ?, ?, ?)",
-                (user_text, reply_text, intent, lang, time.time()),
+                (_scrub(user_text), _scrub(reply_text), intent, lang, time.time()),
             )
             self._conn.commit()
 
