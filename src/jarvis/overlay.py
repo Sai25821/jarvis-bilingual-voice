@@ -11,7 +11,7 @@ from pathlib import Path
 
 from jarvis.engine import JarvisEngine
 from jarvis.memory import JarvisMemory
-from jarvis.voice_daemon import _ensure_utf8_console, speak_text
+from jarvis.voice_daemon import _ensure_utf8_console, _init_mixer, configure_fast_recognizer, speak_async
 from jarvis.windows_actions import WindowsController
 
 # Transparency key color for Windows frameless floating effect
@@ -119,15 +119,15 @@ class ArcReactorOverlay:
         controller = WindowsController(captures_dir=Path.cwd() / "captures")
         engine = JarvisEngine(controller=controller, memory=memory)
 
+        _init_mixer()
         recognizer = sr.Recognizer()
-        recognizer.dynamic_energy_threshold = True
-        recognizer.pause_threshold = 0.75
+        configure_fast_recognizer(recognizer)
         mic = sr.Microphone()
 
-        greet = "జార్విస్ సిద్ధంగా ఉంది సాయి." if self.lang_code.startswith("te") else "Jarvis online, Sai. Just speak."
+        greet = "జార్విస్ సిద్ధంగా ఉంది సాయి." if self.lang_code.startswith("te") else "Jarvis online, Sai. Ready."
         self.events.put(("speaking", greet))
         print(f"[Jarvis] {greet}", flush=True)
-        speak_text(
+        speak_async(
             greet,
             "te-IN" if self.lang_code.startswith("te") else "en-IE",
             controller,
@@ -135,45 +135,43 @@ class ArcReactorOverlay:
             voice_override=self.voice_override,
         )
 
+        # Keep microphone stream OPEN ONCE (eliminates 300-800ms reopen delay per phrase!)
         with mic as source:
-            recognizer.adjust_for_ambient_noise(source, duration=0.8)
-
-        while not self.stop_event.is_set():
-            self.events.put(("listening", f"Listening ({self.lang_code})"))
-            with mic as source:
+            recognizer.adjust_for_ambient_noise(source, duration=0.45)
+            while not self.stop_event.is_set():
+                self.events.put(("listening", f"Listening ({self.lang_code})"))
                 try:
-                    audio = recognizer.listen(source, timeout=4, phrase_time_limit=10)
+                    audio = recognizer.listen(source, timeout=3, phrase_time_limit=6)
                 except sr.WaitTimeoutError:
                     continue
                 except Exception:
                     continue
-            try:
-                spoken = recognizer.recognize_google(audio, language=self.lang_code)
-            except sr.UnknownValueError:
-                continue
-            except Exception as exc:
-                self.events.put(("error", "Mic/STT retry..."))
-                print(f"[STT Error] {exc}", flush=True)
-                continue
+                try:
+                    spoken = recognizer.recognize_google(audio, language=self.lang_code)
+                except sr.UnknownValueError:
+                    continue
+                except Exception as exc:
+                    self.events.put(("error", "Mic/STT retry..."))
+                    print(f"[STT Error] {exc}", flush=True)
+                    continue
 
-            print(f"[Heard] {spoken}", flush=True)
-            self.events.put(("thinking", spoken[:38]))
-            res = engine.handle_text(spoken, require_wake_word=True, allow_direct_commands=True)
-            if res.get("status") == "sleeping":
-                print("[Ignored non-command]", flush=True)
-                continue
+                print(f"[Heard] {spoken}", flush=True)
+                self.events.put(("thinking", spoken[:38]))
+                res = engine.handle_text(spoken, require_wake_word=True, allow_direct_commands=True)
+                if res.get("status") == "sleeping":
+                    continue
 
-            reply = res.get("reply", "")
-            print(f"[Action] {res.get('intent')} -> {reply}", flush=True)
-            self.events.put(("speaking", reply[:46]))
-            if reply:
-                speak_text(
-                    reply,
-                    res.get("tts_lang", "en-IE"),
-                    controller,
-                    offline_only=self.offline_only,
-                    voice_override=self.voice_override,
-                )
+                reply = res.get("reply", "")
+                print(f"[Action] {res.get('intent')} -> {reply}", flush=True)
+                self.events.put(("speaking", reply[:46]))
+                if reply:
+                    speak_async(
+                        reply,
+                        res.get("tts_lang", "en-IE"),
+                        controller,
+                        offline_only=self.offline_only,
+                        voice_override=self.voice_override,
+                    )
 
     def _tick(self) -> None:
         while not self.events.empty():

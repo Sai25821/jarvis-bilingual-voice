@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,20 @@ VK_F4 = 0x73
 VK_PRIOR = 0x21  # Page Up
 VK_NEXT = 0x22   # Page Down
 KEYEVENTF_KEYUP = 0x0002
+
+FOLDER_PATHS: dict[str, Path] = {
+    "downloads": Path.home() / "Downloads",
+    "documents": Path.home() / "Documents",
+    "desktop": Path.home() / "Desktop",
+    "pictures": Path.home() / "Pictures",
+    "photos": Path.home() / "Pictures",
+    "videos": Path.home() / "Videos",
+    "music": Path.home() / "Music",
+    "home": Path.home(),
+    "c drive": Path("C:\\"),
+    "portfolio": Path.home() / ".gemini" / "antigravity" / "scratch" / "ai-portfolio-2027",
+    "jarvis": Path.home() / ".gemini" / "antigravity" / "scratch" / "jarvis-bilingual-voice",
+}
 
 APP_EXECUTABLES: dict[str, list[str]] = {
     "antigravity": [
@@ -135,7 +150,7 @@ class WindowsController:
         return None
 
     def get_system_vitals(self) -> dict[str, Any]:
-        cpu = psutil.cpu_percent(interval=0.1)
+        cpu = psutil.cpu_percent(interval=None)
         mem = psutil.virtual_memory()
         disk = psutil.disk_usage("C:\\" if sys.platform == "win32" else "/")
         batt = psutil.sensors_battery()
@@ -149,6 +164,19 @@ class WindowsController:
             "charging": bool(batt.power_plugged) if batt else None,
         }
 
+    def open_folder(self, folder_key: str) -> tuple[bool, str]:
+        key = folder_key.strip().lower()
+        target = FOLDER_PATHS.get(key)
+        if not target or not target.exists():
+            return False, f"Folder not found: {folder_key}"
+        if self.dry_run or sys.platform != "win32":
+            return True, f"[dry-run] Would open folder {target}"
+        try:
+            os.startfile(str(target))
+            return True, f"Opened {key} folder"
+        except Exception as exc:
+            return False, f"Failed to open {key}: {exc}"
+
     def open_app(self, app_key: str) -> tuple[bool, str]:
         key = app_key.strip().lower()
         if self.dry_run or sys.platform != "win32":
@@ -157,10 +185,14 @@ class WindowsController:
         exe = self._find_exe(key)
         if exe:
             try:
-                subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                os.startfile(exe)
                 return True, f"Opened {key}"
-            except Exception as exc:
-                return False, f"Failed to launch {key}: {exc}"
+            except Exception:
+                try:
+                    subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return True, f"Opened {key}"
+                except Exception as exc:
+                    return False, f"Failed to launch {key}: {exc}"
 
         fallback = APP_FALLBACK_CMDS.get(key)
         if fallback:

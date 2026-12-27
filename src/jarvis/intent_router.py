@@ -27,6 +27,19 @@ APP_ALIASES: dict[str, str] = {
     "whatsapp": "whatsapp", "వాట్సాప్": "whatsapp",
 }
 
+FOLDER_ALIASES: dict[str, str] = {
+    "downloads folder": "downloads", "download folder": "downloads", "downloads": "downloads", "download": "downloads", "డౌన్‌లోడ్స్": "downloads", "డౌన్లోడ్స్": "downloads",
+    "documents folder": "documents", "document folder": "documents", "documents": "documents", "డాక్యుమెంట్స్": "documents",
+    "desktop folder": "desktop", "desktop": "desktop", "డెస్క్‌టాప్": "desktop",
+    "pictures folder": "pictures", "pictures": "pictures", "photos folder": "photos", "photos": "photos", "ఫోటోలు": "photos",
+    "videos folder": "videos", "videos": "videos", "వీడియోలు": "videos",
+    "music folder": "music", "music": "music", "మ్యూజిక్": "music",
+    "home folder": "home", "user folder": "home",
+    "c drive": "c drive", "local disk c": "c drive",
+    "ai portfolio folder": "portfolio", "portfolio folder": "portfolio",
+    "jarvis folder": "jarvis",
+}
+
 SITE_ALIASES: dict[str, str] = {
     "youtube": "youtube", "you tube": "youtube", "యూట్యూబ్": "youtube",
     "google": "google", "గూగుల్": "google",
@@ -127,10 +140,10 @@ def parse_intent(text: str) -> ParsedIntent:
     if any(k in low for k in ("what date", "today's date", "date entha", "eeroju date", "తేదీ", "ఈరోజు తేదీ", "what day")):
         return ParsedIntent("get_date")
 
-    # Battery & System Vitals
-    if any(k in low for k in ("battery", "charge", "బ్యాటరీ", "చార్జింగ్")):
+    # Battery & System Vitals (word-boundary check so 'Kaaram' never matches 'ram'!)
+    if re.search(r"\b(battery|charge)\b|బ్యాటరీ|చార్జింగ్", low):
         return ParsedIntent("get_battery")
-    if any(k in low for k in ("cpu", "ram", "memory", "system status", "system vitals", "సిస్టమ్ స్టేటస్", "laptop status", "performance")):
+    if re.search(r"\b(cpu|ram|memory|system status|system vitals|laptop status|performance)\b|సిస్టమ్ స్టేటస్", low):
         return ParsedIntent("get_vitals")
 
     # Browser / Window / Scroll Controls
@@ -222,6 +235,19 @@ def parse_intent(text: str) -> ParsedIntent:
         if q:
             return ParsedIntent("search_youtube", {"query": q, "browser": preferred_browser})
 
+    # Trailing Tenglish / Hindi / short song play commands:
+    # "YouTube lo Guntur Kaaram song play chey", "Guntur Kaaram song play karo", "YouTube Guntur Karam song play"
+    yt_trailing = re.search(
+        r"^(?:youtube\s+(?:lo|లో)\s+|on\s+youtube\s+)?(.+?)\s+(?:play\s+chey|play\s+cheyi|play\s+cheyyi|play\s+karo|play\s+cheyyandi|paata\s+pettu|song\s+pettu|ప్లే\s+చెయ్|పెట్టు|play)$",
+        raw,
+        re.I,
+    )
+    if yt_trailing and ("youtube" in low or "యూట్యూబ్" in low or "song" in low or "paata" in low or "play " in low or "pettu" in low or "పెట్టు" in low):
+        q = yt_trailing.group(1).strip(" ,.")
+        q = re.sub(r"^(?:youtube|యూట్యూబ్)\s*(?:lo|లో)?\s*", "", q, flags=re.I).strip()
+        if q and len(q) >= 2:
+            return ParsedIntent("search_youtube", {"query": q, "browser": preferred_browser})
+
     yt_simple = re.search(
         r"(?:play|search youtube for|youtube lo|యూట్యూబ్‌లో|యూట్యూబ్ లో)\s+(.+?)(?:\s+(?:on youtube|in youtube|pettu|పెట్టు))?$",
         raw,
@@ -252,9 +278,14 @@ def parse_intent(text: str) -> ParsedIntent:
         if app:
             return ParsedIntent("close_app", {"app": app})
 
-    # Open site or app (handles "open microsoft word", "go to youtube", "open chrome and go to github", "word open chey")
+    # Open folder, site, or app (handles "go to my folder and open my downloads folder", "open microsoft word", etc.)
     if any(k in low for k in ("open", "launch", "start", "go to", "teruvu", "ఓపెన్", "తెరువు")):
-        # Check site FIRST so "open browser and go to github" goes straight to GitHub!
+        # Check folders FIRST so "go to my folder and open my downloads folder" opens Downloads directly!
+        if "folder" in low or "drive" in low or any(w in low for w in ("downloads", "documents", "pictures", "డౌన్‌లోడ్స్", "డౌన్లోడ్స్")):
+            folder = _find_alias(low, FOLDER_ALIASES)
+            if folder:
+                return ParsedIntent("open_folder", {"folder": folder})
+        # Check site next so "open browser and go to github" goes straight to GitHub!
         site = _find_alias(low, SITE_ALIASES)
         if site:
             return ParsedIntent("open_site", {"site": site, "browser": preferred_browser})

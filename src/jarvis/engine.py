@@ -166,6 +166,9 @@ class JarvisEngine:
                 f"CPU {v['cpu_pct']} శాతం, RAM {v['ram_pct']} శాతం, డిస్క్ {v['disk_pct']} శాతం వాడుకలో ఉంది.",
             )
             payload["vitals"] = v
+        elif intent == "open_folder":
+            ok, msg = self.controller.open_folder(params["folder"])
+            reply = self._pick(lang, f"Opened {params['folder']}." if ok else msg, f"{params['folder']} ఫోల్డర్ ఓపెన్ చేశాను." if ok else msg)
         elif intent == "open_app":
             ok, msg = self.controller.open_app(params["app"])
             reply = self._pick(lang, f"Opening {params['app']}." if ok else msg, f"{params['app']} ఓపెన్ చేస్తున్నాను." if ok else msg)

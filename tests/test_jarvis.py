@@ -93,6 +93,18 @@ class TestJarvis(unittest.TestCase):
         self.assertEqual(r_ag["intent"], "open_and_type")
         self.assertIn("antigravity", r_ag["reply"].lower())
 
+        # Exact folder & Telugu/Hindi song requests from user
+        r_dl = self.engine.handle_text("go to my folder and open my downloads folder", require_wake_word=True)
+        self.assertEqual(r_dl["intent"], "open_folder")
+        self.assertIn("downloads", r_dl["reply"].lower())
+
+        r_gk = self.engine.handle_text("Guntur Kaaram song play chey", require_wake_word=True)
+        self.assertEqual(r_gk["intent"], "search_youtube")
+        self.assertIn("guntur kaaram", r_gk["reply"].lower())
+
+        r_gk2 = self.engine.handle_text("Guntur Kaaram song play karo", require_wake_word=True)
+        self.assertEqual(r_gk2["intent"], "search_youtube")
+
         # Privacy check: secrets/emails scrubbed before writing local history
         self.engine.handle_text("note rasuko my email is test@example.com and key sk-AbCdEfGhIjKlMnOpQrStUv1234")
         latest = self.engine.memory.recent_history(1)[0]["user_text"]
