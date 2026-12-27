@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JARVIS — Bilingual EN + తెలుగు Voice Assistant</title>
+  <style>
+    :root {
+      --bg: #050a14;
+      --panel: rgba(12, 22, 42, 0.82);
+      --border: rgba(56, 189, 248, 0.25);
+      --cyan: #38bdf8;
+      --teal: #2dd4bf;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --text: #e6f4ff;
+      --muted: #86a3c3;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: var(--sans);
+      background:
+        radial-gradient(circle at 50% 25%, rgba(14, 165, 233, 0.18), transparent 45%),
+        radial-gradient(circle at 85% 80%, rgba(45, 212, 191, 0.12), transparent 40%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 16px 26px; border-bottom: 1px solid var(--border);
+      background: rgba(5, 10, 20, 0.85); backdrop-filter: blur(10px);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { font-size: 18px; letter-spacing: 0.18em; font-weight: 700; color: var(--cyan); }
+    .brand .sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+    .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    select, input {
+      background: rgba(8, 17, 34, 0.9); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 12px; border-radius: 8px; font-size: 13px;
+    }
+    button {
+      cursor: pointer; border: 1px solid var(--border); background: rgba(14, 165, 233, 0.12);
+      color: var(--text); padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px;
+      transition: all 0.15s ease;
+    }
+    button:hover { border-color: var(--cyan); background: rgba(14, 165, 233, 0.25); }
+    button.active { background: linear-gradient(135deg, #0284c7, #0d9488); border-color: transparent; box-shadow: 0 0 18px rgba(56,189,248,.45); }
+    .badge { font-family: var(--mono); font-size: 11px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--teal); }
+
+    .layout {
+      max-width: 1380px; margin: 0 auto; padding: 20px 26px 36px;
+      display: grid; grid-template-columns: 310px 1fr 330px; gap: 20px; align-items: start;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+      backdrop-filter: blur(8px);
+    }
+    .card h2 {
+      font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em;
+      color: var(--cyan); margin-bottom: 12px; display: flex; justify-content: space-between;
+    }
+    .orb-panel { text-align: center; padding: 22px 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    canvas#orb { width: 220px; height: 220px; cursor: pointer; }
+    .state-txt { font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em; color: var(--teal); text-transform: uppercase; }
+    .reply-box {
+      width: 100%; min-height: 62px; background: rgba(4, 9, 18, 0.85);
+      border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+      font-size: 15px; line-height: 1.5; text-align: center;
+    }
+    .transcript-line { font-family: var(--mono); font-size: 12px; color: var(--muted); min-height: 18px; }
+    .cmd-row { width: 100%; display: flex; gap: 8px; }
+    .cmd-row input { flex: 1; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 6px; }
+    .chip {
+      font-size: 11px; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: rgba(8, 17, 34, 0.8);
+      color: var(--muted); cursor: pointer;
+    }
+    .chip:hover { color: var(--text); border-color: var(--cyan); }
+
+    .vitals-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .vital { background: rgba(5, 11, 22, 0.85); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .v-lbl { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+    .v-val { font-family: var(--mono); font-size: 18px; font-weight: 700; color: var(--text); margin-top: 2px; }
+
+    .log-list { max-height: 330px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .log-item { background: rgba(5, 11, 22, 0.85); border-left: 3px solid var(--cyan); border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+    .log-item.te { border-left-color: var(--teal); }
+    .log-meta { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-bottom: 2px; }
+    .note-item { font-size: 12px; padding: 7px 10px; background: rgba(5, 11, 22, 0.7); border-radius: 6px; margin-bottom: 6px; border: 1px solid rgba(56,189,248,.12); }
+    .timer-pill { display: none; font-family: var(--mono); font-size: 13px; padding: 6px 14px; border-radius: 999px; background: rgba(245,158,11,.2); border: 1px solid var(--amber); color: #fde68a; }
+    .timer-pill.show { display: inline-block; }
+
+    @media (max-width: 1080px) { .layout { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div>
+        <h1>J.A.R.V.I.S.</h1>
+        <div class="sub">Bilingual English &middot; తెలుగు &middot; Tenglish Hands-Free Desktop Assistant</div>
+      </div>
+    </div>
+    <div class="controls">
+      <span class="badge" id="llmBadge">Local Engine</span>
+      <select id="micLang" title="Microphone recognition language">
+        <option value="en-IN">Mic: English + Tenglish (en-IN)</option>
+        <option value="te-IN">Mic: తెలుగు (te-IN)</option>
+        <option value="en-IE">Mic: Irish English (en-IE)</option>
+      </select>
+      <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;">
+        <input type="checkbox" id="wakeToggle" checked /> Wake word ("Jarvis" / "జార్విస్")
+      </label>
+      <button id="listenBtn" onclick="toggleListening()">Start Hands-Free Mic</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- LEFT: VITALS & MEMORY -->
+    <section style="display:flex;flex-direction:column;gap:16px;">
+      <div class="card">
+        <h2>Laptop Vitals <span id="vitalTs">live</span></h2>
+        <div class="vitals-grid">
+          <div class="vital"><div class="v-lbl">CPU</div><div class="v-val" id="vCpu">—</div></div>
+          <div class="vital"><div class="v-lbl">RAM</div><div class="v-val" id="vRam">—</div></div>
+          <div class="vital"><div class="v-lbl">DISK</div><div class="v-val" id="vDisk">—</div></div>
+          <div class="vital"><div class="v-lbl">BATTERY</div><div class="v-val" id="vBatt">—</div></div>
+        </div>
+        <div style="font-size:11px;color:var(--muted);">Say <em>"battery entha undi"</em> or <em>"system status"</em> anytime.</div>
+      </div>
+
+      <div class="card">
+        <h2>Saved Notes &amp; Reminders</h2>
+        <div id="notesList"><div style="font-size:12px;color:var(--muted);">No notes yet.</div></div>
+        <h2 style="margin-top:14px;">Custom Voice Shortcut</h2>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <input id="macroPhrase" placeholder='Phrase e.g. "study mode"' />
+          <input id="macroTarget" placeholder='Command e.g. "open vscode"' />
+          <button onclick="saveMacro()">Save Shortcut</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CENTER: ORB HUD -->
+    <section class="card orb-panel">
+      <div class="timer-pill" id="timerPill">Timer: 00:00</div>
+      <canvas id="orb" width="260" height="260" onclick="toggleListening()" title="Click to toggle hands-free mic"></canvas>
+      <div class="state-txt" id="stateTxt">STANDBY &middot; CLICK ORB OR START MIC</div>
+      <div class="transcript-line" id="liveTranscript">Say "Hey Jarvis..." or "హే జార్విస్..." or "Hey Amulu..."</div>
+      <div class="reply-box" id="replyBox">Hello Sai! Enable the mic above for hands-free English &amp; Telugu control, or type a command below.</div>
+
+      <div class="cmd-row">
+        <input id="cmdInput" placeholder="Type English / Telugu / Tenglish (e.g. battery entha undi, క్రోమ్ ఓపెన్ చెయ్)" onkeydown="if(event.key==='Enter') sendTyped()" />
+        <button class="active" onclick="sendTyped()">Send</button>
+      </div>
+
+      <div class="chips">
+        <span class="chip" onclick="quick('battery entha undi')">battery entha undi</span>
+        <span class="chip" onclick="quick('టైమ్ ఎంత అయింది')">టైమ్ ఎంత అయింది</span>
+        <span class="chip" onclick="quick('system status')">system status</span>
+        <span class="chip" onclick="quick('volume penchu')">volume penchu</span>
+        <span class="chip" onclick="quick('youtube lo telugu songs pettu')">youtube lo telugu songs</span>
+        <span class="chip" onclick="quick('portfolio open chey')">portfolio open chey</span>
+        <span class="chip" onclick="quick('note rasuko apply to Dublin AI roles')">note rasuko...</span>
+        <span class="chip" onclick="quick('what is 24 * 17 + 8')">math: 24 * 17 + 8</span>
+      </div>
+    </section>
+
+    <!-- RIGHT: CONVERSATION LOG -->
+    <section class="card">
+      <h2>Command History <span id="histCount">0</span></h2>
+      <div class="log-list" id="logList">
+        <div style="font-size:12px;color:var(--muted);">Waiting for first command...</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const orb = document.getElementById('orb');
+    const ctx = orb.getContext('2d');
+    let orbMode = 'idle'; // idle | listening | thinking | speaking
+    let t = 0;
+
+    function drawOrb() {
+      ctx.clearRect(0, 0, orb.width, orb.height);
+      const cx = orb.width / 2, cy = orb.height / 2;
+      const baseR = orbMode === 'listening' ? 68 : orbMode === 'speaking' ? 72 : 60;
+      const pulse = Math.sin(t * (orbMode === 'speaking' ? 0.18 : 0.06)) * (orbMode === 'idle' ? 4 : 9);
+      const color = orbMode === 'thinking' ? '#f59e0b' : orbMode === 'speaking' ? '#2dd4bf' : '#38bdf8';
+
+      // Outer rings
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseR + 18 + i * 16 + pulse * (0.4 + i * 0.15), t * 0.02 + i, t * 0.02 + i + Math.PI * 1.4);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.25 - i * 0.06;
+        ctx.lineWidth = i === 0 ? 3 : 1.5;
+        ctx.stroke();
+      }
+      // Core glow
+      ctx.globalAlpha = 1;
+      const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, baseR + pulse);
+      grad.addColorStop(0, '#e0f2fe');
+      grad.addColorStop(0.45, color);
+      grad.addColorStop(1, 'rgba(14,165,233,0.03)');
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR + pulse, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      t++;
+      requestAnimationFrame(drawOrb);
+    }
+    drawOrb();
+
+    function setState(mode, label) {
+      orbMode = mode;
+      document.getElementById('stateTxt').textContent = label;
+    }
+
+    function speak(text, lang) {
+      if (!('speechSynthesis' in window) || !text) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = lang || 'en-IE';
+      const voices = window.speechSynthesis.getVoices();
+      const exact = voices.find(v => v.lang.toLowerCase() === u.lang.toLowerCase());
+      const prefix = voices.find(v => v.lang.toLowerCase().startsWith(u.lang.slice(0,2).toLowerCase()));
+      if (exact || prefix) u.voice = exact || prefix;
+      u.onstart = () => setState('speaking', 'SPEAKING...');
+      u.onend = () => setState(listening ? 'listening' : 'idle', listening ? 'LISTENING HANDS-FREE...' : 'STANDBY');
+      window.speechSynthesis.speak(u);
+    }
+
+    let timerHandle = null;
+    function startTimer(seconds) {
+      clearInterval(timerHandle);
+      let rem = seconds;
+      const pill = document.getElementById('timerPill');
+      pill.classList.add('show');
+      const tick = () => {
+        const m = String(Math.floor(rem / 60)).padStart(2, '0');
+        const s = String(rem % 60).padStart(2, '0');
+        pill.textContent = `Timer: ${m}:${s}`;
+        if (rem <= 0) {
+          clearInterval(timerHandle);
+          pill.textContent = 'Timer Done!';
+          speak('Timer finished, Sai!', 'en-IE');
+        }
+        rem--;
+      };
+      tick();
+      timerHandle = setInterval(tick, 1000);
+    }
+
+    async function sendCommand(text, requireWake = false) {
+      setState('thinking', 'PROCESSING...');
+      document.getElementById('liveTranscript').textContent = `> ${text}`;
+      const r = await fetch('/api/command', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ text, require_wake_word: requireWake })
+      });
+      const d = await r.json();
+      if (d.status === 'sleeping') {
+        setState(listening ? 'listening' : 'idle', listening ? 'WAITING FOR WAKE WORD...' : 'STANDBY');
+        return;
+      }
+      document.getElementById('replyBox').textContent = d.reply || 'Done.';
+      speak(d.reply, d.tts_lang);
+      if (d.timer_seconds) startTimer(d.timer_seconds);
+      if (d.vitals) renderVitals(d.vitals);
+      refreshPanels();
+    }
+
+    function sendTyped() {
+      const inp = document.getElementById('cmdInput');
+      const val = inp.value.trim();
+      if (!val) return;
+      inp.value = '';
+      sendCommand(val, false);
+    }
+    function quick(text) { sendCommand(text, false); }
+
+    // Hands-free Web Speech API continuous listener
+    let recognition = null;
+    let listening = false;
+    function toggleListening() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        alert('Please open Jarvis in Chrome or Microsoft Edge for hands-free Web Speech API microphone support.');
+        return;
+      }
+      if (listening) {
+        listening = false;
+        if (recognition) recognition.stop();
+        document.getElementById('listenBtn').textContent = 'Start Hands-Free Mic';
+        document.getElementById('listenBtn').classList.remove('active');
+        setState('idle', 'STANDBY');
+        return;
+      }
+      recognition = new SR();
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      recognition.lang = document.getElementById('micLang').value;
+      recognition.onstart = () => {
+        listening = true;
+        document.getElementById('listenBtn').textContent = 'Listening (Stop)';
+        document.getElementById('listenBtn').classList.add('active');
+        setState('listening', 'LISTENING HANDS-FREE...');
+      };
+      recognition.onresult = (event) => {
+        const res = event.results[event.results.length - 1];
+        if (!res.isFinal) return;
+        const transcript = res[0].transcript.trim();
+        const requireWake = document.getElementById('wakeToggle').checked;
+        sendCommand(transcript, requireWake);
+      };
+      recognition.onerror = (e) => {
+        console.warn('Speech error:', e.error);
+      };
+      recognition.onend = () => {
+        if (listening) {
+          recognition.lang = document.getElementById('micLang').value;
+          try { recognition.start(); } catch (_) {}
+        }
+      };
+      recognition.start();
+    }
+
+    function renderVitals(v) {
+      document.getElementById('vCpu').textContent = `${v.cpu_pct}%`;
+      document.getElementById('vRam').textContent = `${v.ram_pct}%`;
+      document.getElementById('vDisk').textContent = `${v.disk_pct}%`;
+      document.getElementById('vBatt').textContent = v.battery_pct !== null ? `${Math.round(v.battery_pct)}%${v.charging ? '⚡' : ''}` : 'AC';
+    }
+
+    async function refreshPanels() {
+      const [hRes, nRes, vRes] = await Promise.all([fetch('/api/history'), fetch('/api/notes'), fetch('/api/vitals')]);
+      const h = await hRes.json();
+      const n = await nRes.json();
+      renderVitals(await vRes.json());
+
+      const log = document.getElementById('logList');
+      document.getElementById('histCount').textContent = h.history.length;
+      if (h.history.length) {
+        log.innerHTML = h.history.map(item => `
+          <div class="log-item ${item.lang !== 'en' ? 'te' : ''}">
+            <div class="log-meta">${item.lang.toUpperCase()} · ${item.intent}</div>
+            <div><strong>You:</strong> ${item.user_text}</div>
+            <div style="color:#a5f3fc;margin-top:2px;"><strong>Jarvis:</strong> ${item.reply_text}</div>
+          </div>
+        `).join('');
+      }
+      const nl = document.getElementById('notesList');
+      nl.innerHTML = n.notes.length
+        ? n.notes.slice(0, 5).map(x => `<div class="note-item">#${x.id}: ${x.content}</div>`).join('')
+        : '<div style="font-size:12px;color:var(--muted);">No notes yet.</div>';
+    }
+
+    async function saveMacro() {
+      const phrase = document.getElementById('macroPhrase').value.trim();
+      const target_command = document.getElementById('macroTarget').value.trim();
+      if (!phrase || !target_command) return;
+      await fetch('/api/macros', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ phrase, target_command }) });
+      document.getElementById('macroPhrase').value = '';
+      document.getElementById('macroTarget').value = '';
+      speak(`Shortcut saved: ${phrase}`, 'en-IE');
+    }
+
+    fetch('/api/health').then(r => r.json()).then(h => {
+      document.getElementById('llmBadge').textContent = h.llm_configured ? 'Live AI Brain Ready' : 'Local Engine (Offline)';
+    });
+    refreshPanels();
+    setInterval(() => fetch('/api/vitals').then(r => r.json()).then(renderVitals), 6000);
+  </script>
+</body>
+</html>
